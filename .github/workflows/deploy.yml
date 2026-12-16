@@ -8,20 +8,23 @@ on:
 permissions:
   contents: read
 
+# Rapid quote pushes used to queue dozens of full deploys; only the
+# newest one matters, so cancel any run still in progress.
+concurrency:
+  group: deploy-pages
+  cancel-in-progress: true
+
 jobs:
   deploy:
     runs-on: ubuntu-latest
     steps:
       - name: Checkout
         uses: actions/checkout@v4
-      - name: Setup Python
-        uses: actions/setup-python@v5
-        with:
-          python-version: "3.12"
-      - name: Generate missing og images (self-healing)
-        run: |
-          python -m pip install --quiet pillow
-          python scripts/generate_og.py all
+      # NOTE: per-quote OG images are no longer generated here. One PNG
+      # per quote (plus Pagefind fragments) pushed the deploy past the
+      # Cloudflare Pages Free plan 20,000-file limit and every deploy
+      # failed. Quote pages fall back to the shared /og.png; the 12
+      # committed cards in public/og/ still work.
       - name: Setup Node
         uses: actions/setup-node@v4
         with:
@@ -29,8 +32,15 @@ jobs:
           cache: npm
       - name: Install
         run: npm ci
-      - name: Build (Astro + Pagefind search index)
+      - name: Build (Astro)
         run: npm run build
+      - name: Count deploy files (Pages Free limit is 20,000)
+        run: |
+          count=$(find dist -type f | wc -l)
+          echo "dist files: $count"
+          if [ "$count" -gt 19500 ]; then
+            echo "::warning::dist is near the 20,000-file Pages limit ($count files)"
+          fi
       - name: Deploy dist to Cloudflare Pages
         run: npx wrangler pages deploy dist --project-name=kumquote --commit-dirty=true
         env:
